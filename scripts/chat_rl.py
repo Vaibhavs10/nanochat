@@ -24,7 +24,7 @@ import torch
 import torch.distributed as dist
 
 from nanochat.common import compute_init, compute_cleanup, print0, get_base_dir, DummyWandb
-from nanochat.checkpoint_manager import save_checkpoint, load_model
+from nanochat.checkpoint_manager import save_checkpoint, load_model, push_checkpoint_to_hf
 from nanochat.engine import Engine
 from tasks.gsm8k import GSM8K
 
@@ -47,6 +47,7 @@ num_epochs = 1 # how many epochs of gsm8k to train on
 save_every = 60 # every how many steps to save the model
 eval_every = 60 # every how many steps to evaluate the model for val pass@k
 eval_examples = 400 # number of examples used for evaluating pass@k
+hf_repo = "" # optional huggingface repo to push the final checkpoint to (empty string disables)
 # now allow CLI to override the settings via the configurator lol
 config_keys = [k for k,v in globals().items() if not k.startswith('_') and isinstance(v, (int, float, bool, str))]
 exec(open(os.path.join('nanochat', 'configurator.py')).read()) # overrides from command line or config file
@@ -320,6 +321,16 @@ for step in range(num_steps):
             }
         )
         print(f"✅ Saved model checkpoint to {checkpoint_dir}")
+        if hf_repo and step == num_steps - 1:
+            try:
+                commit_info = push_checkpoint_to_hf(
+                    checkpoint_dir,
+                    step,
+                    hf_repo,
+                )
+                print0(f"✅ Pushed checkpoint to Hugging Face: {hf_repo} ({commit_info.commit_id})")
+            except Exception as err:
+                print0(f"⚠️ Failed to push checkpoint to Hugging Face repo {hf_repo}: {err}")
 
 # Log to report
 from nanochat.report import get_report

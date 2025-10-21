@@ -18,7 +18,7 @@ from nanochat.gpt import GPT, GPTConfig
 from nanochat.dataloader import tokenizing_distributed_data_loader
 from nanochat.common import compute_init, compute_cleanup, print0, DummyWandb, print_banner, get_base_dir
 from nanochat.tokenizer import get_tokenizer, get_token_bytes
-from nanochat.checkpoint_manager import save_checkpoint
+from nanochat.checkpoint_manager import save_checkpoint, push_checkpoint_to_hf
 from nanochat.loss_eval import evaluate_bpb
 from nanochat.engine import Engine
 from scripts.base_eval import evaluate_model
@@ -50,6 +50,7 @@ core_metric_max_per_task = 500 # examples per task in estimating the core metric
 sample_every = 2000 # every how many steps to sample from the model
 # Output
 model_tag = "" # optionally override the model tag for the output checkpoint directory name
+hf_repo = "" # optional huggingface repo to push the final checkpoint to (empty string disables)
 # now allow CLI to override the settings via the configurator lol
 config_keys = [k for k,v in globals().items() if not k.startswith('_') and isinstance(v, (int, float, bool, str))]
 exec(open(os.path.join('nanochat', 'configurator.py')).read()) # overrides from command line or config file
@@ -245,6 +246,16 @@ for step in range(num_iterations + 1):
                 "max_seq_len": max_seq_len,
             }
         )
+        if hf_repo:
+            try:
+                commit_info = push_checkpoint_to_hf(
+                    checkpoint_dir,
+                    step,
+                    hf_repo,
+                )
+                print0(f"✅ Pushed checkpoint to Hugging Face: {hf_repo} ({commit_info.commit_id})")
+            except Exception as err:
+                print0(f"⚠️ Failed to push checkpoint to Hugging Face repo {hf_repo}: {err}")
 
     if last_step:
         break

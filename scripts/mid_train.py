@@ -18,7 +18,7 @@ import torch
 
 from nanochat.common import compute_init, compute_cleanup, print0, DummyWandb, get_base_dir
 from nanochat.tokenizer import get_token_bytes
-from nanochat.checkpoint_manager import save_checkpoint
+from nanochat.checkpoint_manager import save_checkpoint, push_checkpoint_to_hf
 from nanochat.loss_eval import evaluate_bpb
 from nanochat.checkpoint_manager import load_model
 import torch.distributed as dist
@@ -44,6 +44,7 @@ eval_every = 150
 eval_tokens = 20*524288
 total_batch_size = 524288
 dry_run = 0 # dry_run=1 is for experiments: we will log to wandb but we won't write checkpoints or report
+hf_repo = "" # optional huggingface repo to push the final checkpoint to (empty string disables)
 config_keys = [k for k,v in globals().items() if not k.startswith('_') and isinstance(v, (int, float, bool, str))]
 exec(open(os.path.join('nanochat', 'configurator.py')).read()) # overrides from command line or config file
 user_config = {k: globals()[k] for k in config_keys} # possibly useful for logging
@@ -208,6 +209,16 @@ while True:
                 "user_config": user_config, # inputs to the training script
             }
         )
+        if hf_repo:
+            try:
+                commit_info = push_checkpoint_to_hf(
+                    checkpoint_dir,
+                    step,
+                    hf_repo,
+                )
+                print0(f"✅ Pushed checkpoint to Hugging Face: {hf_repo} ({commit_info.commit_id})")
+            except Exception as err:
+                print0(f"⚠️ Failed to push checkpoint to Hugging Face repo {hf_repo}: {err}")
 
     if last_step:
         break

@@ -5,12 +5,17 @@ import os
 import re
 import glob
 import json
+import shutil
+import tempfile
 import logging
+from typing import Optional, Tuple
+
 import torch
+from huggingface_hub import HfApi, snapshot_download
 
 from nanochat.common import get_base_dir
 from nanochat.gpt import GPT, GPTConfig
-from nanochat.tokenizer import get_tokenizer
+from nanochat.tokenizer import get_tokenizer, RustBPETokenizer, HuggingFaceTokenizer
 from nanochat.common import setup_default_logging
 
 # Set up logging
@@ -55,7 +60,7 @@ def load_checkpoint(checkpoint_dir, step, device, load_optimizer=False):
     return model_data, optimizer_data, meta_data
 
 
-def build_model(checkpoint_dir, step, device, phase):
+def build_model(checkpoint_dir, step, device, phase, tokenizer_loader=None):
     """
     A bunch of repetitive code to build a model from a given checkpoint.
     Returns:
@@ -82,7 +87,10 @@ def build_model(checkpoint_dir, step, device, phase):
     else:
         model.train()
     # Load the Tokenizer
-    tokenizer = get_tokenizer()
+    if tokenizer_loader is not None:
+        tokenizer = tokenizer_loader()
+    else:
+        tokenizer = get_tokenizer()
     # Sanity check: compatibility between model and tokenizer
     assert tokenizer.get_vocab_size() == model_config_kwargs["vocab_size"]
     return model, tokenizer, meta_data
@@ -135,6 +143,21 @@ def load_model_from_dir(checkpoints_dir, device, phase, model_tag=None, step=Non
     return model, tokenizer, meta_data
 
 def load_model(source, *args, **kwargs):
+    hf_repo = kwargs.pop("hf_repo", None)
+    if hf_repo:
+        assert len(args) >= 1, "Device must be provided as first positional argument when loading from Hugging Face."
+        device = args[0]
+        phase = kwargs.get("phase")
+        assert phase in ["train", "eval"], f"Invalid phase: {phase}"
+        model_tag = kwargs.get("model_tag")
+        step = kwargs.get("step")
+        return load_model_from_hf(
+            hf_repo,
+            device=device,
+            phase=phase,
+            model_tag=model_tag,
+            step=step,
+        )
     model_dir = {
         "base": "base_checkpoints",
         "mid": "mid_checkpoints",
@@ -144,3 +167,109 @@ def load_model(source, *args, **kwargs):
     base_dir = get_base_dir()
     checkpoints_dir = os.path.join(base_dir, model_dir)
     return load_model_from_dir(checkpoints_dir, *args, **kwargs)
+
+
+def _parse_step_from_filename(filename: str) -> Optional[int]:
+    match = re.search(r"model_(\d+)\.pt$", filename)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def _discover_checkpoint_directory(root: str, model_tag: Optional[str], step: Optional[int]) -> Tuple[str, int]:
+    candidate_dirs = []
+    if model_tag:
+        tagged_dir = os.path.join(root, model_tag)
+        if os.path.isdir(tagged_dir):
+            candidate_dirs.append(tagged_dir)
+    for dirpath, _, filenames in os.walk(root):
+        if any(re.match(r"model_\d+\.pt$", fname) for fname in filenames):
+            candidate_dirs.append(dirpath)
+    seen = set()
+    candidate_dirs = [d for d in candidate_dirs if not (d in seen or seen.add(d))]
+    if not candidate_dirs:
+        raise FileNotFoundError(f"No checkpoint files found in snapshot at {root}")
+
+    selected_dir = None
+    selected_step = None
+    for directory in candidate_dirs:
+        if step is not None:
+            target = os.path.join(directory, f"model_{step:06d}.pt")
+            if os.path.exists(target):
+                return directory, step
+            continue
+        model_files = glob.glob(os.path.join(directory, "model_*.pt"))
+        for path in model_files:
+            path_step = _parse_step_from_filename(os.path.basename(path))
+            if path_step is None:
+                continue
+            if selected_step is None or path_step > selected_step:
+                selected_dir = directory
+                selected_step = path_step
+    if selected_dir is None or selected_step is None:
+        raise FileNotFoundError(f"Unable to locate checkpoint files in snapshot at {root}")
+    return selected_dir, selected_step
+
+
+def _load_snapshot_tokenizer(snapshot_path: str):
+    tokenizer_locations = [
+        snapshot_path,
+        os.path.join(snapshot_path, "tokenizer"),
+    ]
+    for location in tokenizer_locations:
+        tokenizer_pkl = os.path.join(location, "tokenizer.pkl")
+        tokenizer_json = os.path.join(location, "tokenizer.json")
+        if os.path.isfile(tokenizer_pkl):
+            log0(f"Loading tokenizer from {tokenizer_pkl}")
+            return RustBPETokenizer.from_directory(location)
+        if os.path.isfile(tokenizer_json):
+            log0(f"Loading tokenizer from {tokenizer_json}")
+            return HuggingFaceTokenizer.from_directory(location)
+    log0("Tokenizer artifacts not found in snapshot. Falling back to local tokenizer cache.")
+    return get_tokenizer()
+
+
+def load_model_from_hf(repo_id, device, phase, model_tag=None, step=None):
+    log0(f"Downloading model from Hugging Face Hub repo: {repo_id}")
+    snapshot_path = snapshot_download(repo_id=repo_id)
+    checkpoint_dir, resolved_step = _discover_checkpoint_directory(snapshot_path, model_tag, step)
+    log0(f"Resolved checkpoint directory {checkpoint_dir} (step {resolved_step:06d}) for repo {repo_id}")
+    tokenizer_loader = lambda: _load_snapshot_tokenizer(snapshot_path)
+    model, tokenizer, meta_data = build_model(checkpoint_dir, resolved_step, device, phase, tokenizer_loader=tokenizer_loader)
+    return model, tokenizer, meta_data
+
+
+def push_checkpoint_to_hf(checkpoint_dir, step, repo_id, *, commit_message=None):
+    check_pattern = os.path.join(checkpoint_dir, f"*_{step:06d}.*")
+    files_to_upload = glob.glob(check_pattern)
+    if not files_to_upload:
+        raise FileNotFoundError(f"No checkpoint artifacts for step {step} found in {checkpoint_dir}")
+
+    api = HfApi()
+    api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=True)
+
+    if commit_message is None:
+        commit_message = f"Upload checkpoint step {step:06d}"
+
+    with tempfile.TemporaryDirectory(prefix="nanochat_hub_upload_") as tmpdir:
+        for path in files_to_upload:
+            shutil.copy2(path, os.path.join(tmpdir, os.path.basename(path)))
+
+        tokenizer_dir = os.path.join(get_base_dir(), "tokenizer")
+        if os.path.isdir(tokenizer_dir):
+            dest_tokenizer_dir = os.path.join(tmpdir, "tokenizer")
+            shutil.copytree(tokenizer_dir, dest_tokenizer_dir, dirs_exist_ok=True)
+            for filename in ["tokenizer.pkl", "token_bytes.pt", "tokenizer.json"]:
+                src = os.path.join(tokenizer_dir, filename)
+                if os.path.exists(src):
+                    shutil.copy2(src, os.path.join(tmpdir, filename))
+
+        log0(f"Pushing checkpoint step {step:06d} to Hugging Face Hub repo {repo_id}")
+        commit_info = api.upload_folder(
+            folder_path=tmpdir,
+            repo_id=repo_id,
+            repo_type="model",
+            commit_message=commit_message,
+        )
+    log0(f"Uploaded checkpoint to {repo_id} with commit {commit_info.commit_id}")
+    return commit_info

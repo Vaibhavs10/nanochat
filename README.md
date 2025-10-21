@@ -32,6 +32,11 @@ python -m scripts.chat_web
 
 And then visit the URL shown. Make sure to access it correctly, e.g. on Lambda use the public IP of the node you're on, followed by the port, so for example [http://209.20.xxx.xxx:8000/](http://209.20.xxx.xxx:8000/), etc. Then talk to your LLM as you'd normally talk to ChatGPT! Get it to write stories or poems. Ask it to tell you who you are to see a hallucination. Ask it why the sky is blue. Or why it's green. The speedrun is a 4e19 FLOPs capability model so it's a bit like talking to a kindergartener :).
 
+### Hugging Face Hub integration
+
+- Inference entry points (`scripts.chat_cli`, `scripts.chat_web`, `scripts.chat_eval`) now default to downloading the released [`karpathy/nanochat-d32`](https://huggingface.co/karpathy/nanochat-d32) checkpoint with `huggingface_hub`. Just run `python -m scripts.chat_cli --prompt "hello"` and the weights will be pulled on first use. Pass `--hf-repo ""` if you prefer to load local checkpoints.
+- During training, add `--hf_repo=your-username/your-nanochat` to any of the training scripts to automatically push the final checkpoint back to the Hub. The helper will create the repository if it does not already exist and uses `huggingface-cli login` credentials stored on disk.
+
 ---
 
 <img width="2672" height="1520" alt="image" src="https://github.com/user-attachments/assets/ed39ddf8-2370-437a-bedc-0f39781e76b5" />

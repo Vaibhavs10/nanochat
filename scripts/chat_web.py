@@ -70,7 +70,12 @@ parser.add_argument('-g', '--model-tag', type=str, default=None, help='Model tag
 parser.add_argument('-s', '--step', type=int, default=None, help='Step to load')
 parser.add_argument('-p', '--port', type=int, default=8000, help='Port to run the server on')
 parser.add_argument('--host', type=str, default='0.0.0.0', help='Host to bind the server to')
+parser.add_argument('--hf-repo', type=str, default="karpathy/nanochat-d32", help="Hugging Face repository to load from (empty string disables hub loading)")
 args = parser.parse_args()
+
+hf_repo_arg = (args.hf_repo or "").strip()
+if hf_repo_arg == "":
+    hf_repo_arg = None
 
 # Configure logging for conversation traffic
 logging.basicConfig(
@@ -99,7 +104,13 @@ class WorkerPool:
         self.workers: List[Worker] = []
         self.available_workers: asyncio.Queue = asyncio.Queue()
 
-    async def initialize(self, source: str, model_tag: Optional[str] = None, step: Optional[int] = None):
+    async def initialize(
+        self,
+        source: str,
+        model_tag: Optional[str] = None,
+        step: Optional[int] = None,
+        hf_repo: Optional[str] = None,
+    ):
         """Load model on each GPU."""
         print(f"Initializing worker pool with {self.num_gpus} GPUs...")
 
@@ -107,7 +118,14 @@ class WorkerPool:
             device = torch.device(f"cuda:{gpu_id}")
             print(f"Loading model on GPU {gpu_id}...")
 
-            model, tokenizer, _ = load_model(source, device, phase="eval", model_tag=model_tag, step=step)
+            model, tokenizer, _ = load_model(
+                source,
+                device,
+                phase="eval",
+                model_tag=model_tag,
+                step=step,
+                hf_repo=hf_repo,
+            )
             engine = Engine(model, tokenizer)
             autocast_ctx = torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16)
 
@@ -209,7 +227,12 @@ async def lifespan(app: FastAPI):
     """Load models on all GPUs on startup."""
     print("Loading nanochat models across GPUs...")
     app.state.worker_pool = WorkerPool(num_gpus=args.num_gpus)
-    await app.state.worker_pool.initialize(args.source, model_tag=args.model_tag, step=args.step)
+    await app.state.worker_pool.initialize(
+        args.source,
+        model_tag=args.model_tag,
+        step=args.step,
+        hf_repo=hf_repo_arg,
+    )
     print(f"Server ready at http://localhost:{args.port}")
     yield
 

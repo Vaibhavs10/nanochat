@@ -191,13 +191,25 @@ if __name__ == "__main__":
     parser.add_argument('-g', '--model-tag', type=str, default=None, help='Model tag to load')
     parser.add_argument('-s', '--step', type=int, default=None, help='Step to load')
     parser.add_argument('-x', '--max-problems', type=int, default=None, help='Max problems to evaluate')
+    parser.add_argument('--hf-repo', type=str, default="karpathy/nanochat-d32", help="Hugging Face repository to load from (empty string disables hub loading)")
     args = parser.parse_args()
 
     ddp, ddp_rank, ddp_local_rank, ddp_world_size, device = compute_init()
     ptdtype = torch.float32 if args.dtype == 'float32' else torch.bfloat16
     autocast_ctx = torch.amp.autocast(device_type="cuda", dtype=ptdtype)
 
-    model, tokenizer, meta = load_model(args.source, device, phase="eval", model_tag=args.model_tag, step=args.step)
+    hf_repo = (args.hf_repo or "").strip()
+    if hf_repo == "":
+        hf_repo = None
+
+    model, tokenizer, meta = load_model(
+        args.source,
+        device,
+        phase="eval",
+        model_tag=args.model_tag,
+        step=args.step,
+        hf_repo=hf_repo,
+    )
     engine = Engine(model, tokenizer)
 
     # Get the tasks to evaluate on
