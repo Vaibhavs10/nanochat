@@ -34,8 +34,8 @@ And then visit the URL shown. Make sure to access it correctly, e.g. on Lambda u
 
 ### Hugging Face Hub integration
 
-- Inference entry points (`scripts.chat_cli`, `scripts.chat_web`, `scripts.chat_eval`) now default to downloading the released [`karpathy/nanochat-d32`](https://huggingface.co/karpathy/nanochat-d32) checkpoint with `huggingface_hub`. Just run `python -m scripts.chat_cli --prompt "hello"` and the weights will be pulled on first use. Pass `--hf-repo ""` if you prefer to load local checkpoints.
-- During training, add `--hf_repo=your-username/your-nanochat` to any of the training scripts to automatically push the final checkpoint back to the Hub. The helper will create the repository if it does not already exist and uses `huggingface-cli login` credentials stored on disk.
+- Inference entry points (`scripts.chat_cli`, `scripts.chat_web`, `scripts.chat_eval`) automatically fall back to the released [`karpathy/nanochat-d32`](https://huggingface.co/karpathy/nanochat-d32) checkpoint if a local model is missing. Pass `--hf_repo` (for CLI tools) or keep local checkpoints to change this behavior.
+- During training, add `--hf_repo=your-username/your-nanochat` to automatically push the final checkpoint back to the Hub. The helper will create the repository if it does not already exist and uses `huggingface-cli login` credentials stored on disk.
 
 ---
 

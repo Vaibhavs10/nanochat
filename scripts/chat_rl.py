@@ -323,11 +323,7 @@ for step in range(num_steps):
         print(f"✅ Saved model checkpoint to {checkpoint_dir}")
         if hf_repo and step == num_steps - 1:
             try:
-                commit_info = push_checkpoint_to_hf(
-                    checkpoint_dir,
-                    step,
-                    hf_repo,
-                )
+                commit_info = push_checkpoint_to_hf(checkpoint_dir, step, hf_repo)
                 print0(f"✅ Pushed checkpoint to Hugging Face: {hf_repo} ({commit_info.commit_id})")
             except Exception as err:
                 print0(f"⚠️ Failed to push checkpoint to Hugging Face repo {hf_repo}: {err}")

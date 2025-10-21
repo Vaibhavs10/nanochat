@@ -21,6 +21,9 @@ from nanochat.common import setup_default_logging
 # Set up logging
 setup_default_logging()
 logger = logging.getLogger(__name__)
+
+DEFAULT_HF_INFERENCE_REPO = "karpathy/nanochat-d32"
+
 def log0(message):
     if int(os.environ.get('RANK', 0)) == 0:
         logger.info(message)
@@ -144,20 +147,9 @@ def load_model_from_dir(checkpoints_dir, device, phase, model_tag=None, step=Non
 
 def load_model(source, *args, **kwargs):
     hf_repo = kwargs.pop("hf_repo", None)
-    if hf_repo:
-        assert len(args) >= 1, "Device must be provided as first positional argument when loading from Hugging Face."
-        device = args[0]
-        phase = kwargs.get("phase")
-        assert phase in ["train", "eval"], f"Invalid phase: {phase}"
-        model_tag = kwargs.get("model_tag")
-        step = kwargs.get("step")
-        return load_model_from_hf(
-            hf_repo,
-            device=device,
-            phase=phase,
-            model_tag=model_tag,
-            step=step,
-        )
+    phase = kwargs.get("phase")
+    device = args[0] if args else None
+
     model_dir = {
         "base": "base_checkpoints",
         "mid": "mid_checkpoints",
@@ -166,7 +158,29 @@ def load_model(source, *args, **kwargs):
     }[source]
     base_dir = get_base_dir()
     checkpoints_dir = os.path.join(base_dir, model_dir)
-    return load_model_from_dir(checkpoints_dir, *args, **kwargs)
+
+    try:
+        return load_model_from_dir(checkpoints_dir, *args, **kwargs)
+    except FileNotFoundError:
+        pass
+
+    repo_candidate = hf_repo
+    if repo_candidate is None and phase == "eval" and source == "sft":
+        repo_candidate = DEFAULT_HF_INFERENCE_REPO
+
+    if repo_candidate:
+        assert device is not None, "Device must be provided when loading from Hugging Face."
+        model_tag = kwargs.get("model_tag")
+        step = kwargs.get("step")
+        return load_model_from_hf(
+            repo_candidate,
+            device=device,
+            phase=phase,
+            model_tag=model_tag,
+            step=step,
+        )
+
+    raise FileNotFoundError(f"No checkpoints found in {checkpoints_dir} and no Hugging Face repo provided.")
 
 
 def _parse_step_from_filename(filename: str) -> Optional[int]:
@@ -273,3 +287,4 @@ def push_checkpoint_to_hf(checkpoint_dir, step, repo_id, *, commit_message=None)
         )
     log0(f"Uploaded checkpoint to {repo_id} with commit {commit_info.commit_id}")
     return commit_info
+

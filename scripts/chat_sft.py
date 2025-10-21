@@ -261,11 +261,7 @@ if master_process:
     print(f"✅ Saved model checkpoint to {checkpoint_dir}")
     if hf_repo:
         try:
-            commit_info = push_checkpoint_to_hf(
-                checkpoint_dir,
-                step,
-                hf_repo,
-            )
+            commit_info = push_checkpoint_to_hf(checkpoint_dir, step, hf_repo)
             print(f"✅ Pushed checkpoint to Hugging Face: {hf_repo} ({commit_info.commit_id})")
         except Exception as err:
             print(f"⚠️ Failed to push checkpoint to Hugging Face repo {hf_repo}: {err}")
